@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Diabetes the Game - Collect the Chocolate</title>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            font-family: Arial, sans-serif;
+            background-color: #000;
+        }
+        canvas { 
+            display: block; 
+        }
+        
+        /* --- Menu Styles --- */
+        #menu-container, #popup-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.9);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20; 
+            text-align: center;
+        }
+        #menu-title {
+            font-size: 4em;
+            margin-bottom: 50px;
+            text-shadow: 0 0 15px rgba(255, 0, 0, 0.8);
+            letter-spacing: 5px;
+        }
+        #play-button {
+            padding: 15px 30px;
+            font-size: 1.5em;
+            color: white;
+            background-color: #f44336;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(244, 67, 54, 0.4);
+            transition: all 0.2s ease;
+        }
+        #play-button:hover {
+            background-color: #e53935;
+            transform: scale(1.05);
+        }
+        
+        /* --- Crosshair & HUD Styles --- */
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 20px;
+            margin: -10px 0 0 -10px;
+            border-radius: 50%;
+            border: 2px solid white;
+            background-color: rgba(255, 255, 255, 0.2);
+            pointer-events: none; /* Allows mouse events to pass through */
+            z-index: 10;
+        }
+        #hud {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: white;
+            font-size: 24px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 10px 15px;
+            border-radius: 5px;
+            z-index: 10;
+            display: none;
+        }
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 5px;
+            z-index: 10;
+            display: none;
+        }
+
+        /* --- Popup Specific Styles --- */
+        #popup-message {
+            font-size: 3em;
+            color: #ffcc00; /* Yellow */
+            margin-bottom: 30px;
+        }
+        #restart-button {
+            padding: 10px 20px;
+            font-size: 1.2em;
+            color: white;
+            background-color: #2196F3; /* Blue restart button */
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div id="menu-container">
+        <h1 id="menu-title">Diabetes the Game</h1>
+        <button id="play-button">PLAY</button>
+    </div>
+
+    <div id="popup-container" style="display: none;">
+        <p id="popup-message">You have diabetes! You need insulin!</p>
+        <button id="restart-button">Restart</button>
+    </div>
+
+    <div id="crosshair" style="display: none;"></div>
+    <div id="hud">Chocolate: <span id="chocolate-counter">0</span> / 5</div>
+    <div id="instructions">Click to lock mouse and look around</div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Game state and Initialization variables
+        let isGameRunning = false;
+        let animationFrameId = null;
+        let collectedChocolates = 0;
+        const totalChocolates = 5;
+
+        // Three.js Core Components
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        const raycaster = new THREE.Raycaster();
+        const centerScreen = new THREE.Vector2(0, 0); // Raycaster works from center of screen (0,0)
+        
+        // Arrays for tracking objects
+        const chocolates = []; // To store collectable chocolate bar meshes
+        const people = []; // To store NPC instances
+
+        // DOM Elements
+        const menuContainer = document.getElementById('menu-container');
+        const popupContainer = document.getElementById('popup-container');
+        const playButton = document.getElementById('play-button');
+        const restartButton = document.getElementById('restart-button');
+        const crosshair = document.getElementById('crosshair');
+        const hud = document.getElementById('hud');
+        const counterElement = document.getElementById('chocolate-counter');
+        const instructions = document.getElementById('instructions');
+
+        // =========================================================
+        // SCENE OBJECT CREATION FUNCTIONS
+        // =========================================================
+
+        function createHouse(x, z) {
+            const houseGroup = new THREE.Group();
+            const bodyGeometry = new THREE.BoxGeometry(4, 3, 4);
+            const bodyMaterial = new THREE.MeshStandardMaterial({ color: Math.random() * 0xffffff });
+            const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+            body.position.set(0, 1.5, 0);
+            body.castShadow = true;
+            body.receiveShadow = true;
+            houseGroup.add(body);
+
+            const roofGeometry = new THREE.ConeGeometry(3.5, 2, 4);
+            const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 }); 
+            const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+            roof.position.set(0, 3 + 1, 0); 
+            roof.rotation.y = Math.PI / 4;
+            roof.castShadow = true;
+            roof.receiveShadow = true;
+            houseGroup.add(roof);
+
+            houseGroup.position.set(x, 0, z);
+            scene.add(houseGroup);
+        }
+
+        function createChocolateBar(x, z) {
+            // Simple geometry for a chocolate bar
+            const geometry = new THREE.BoxGeometry(0.2, 0.05, 0.5); 
+            const material = new THREE.MeshStandardMaterial({ color: 0x8B4513 }); // Dark Brown
+            const bar = new THREE.Mesh(geometry, material);
+            
+            bar.position.set(x, 0.25, z);
+            bar.rotation.y = Math.random() * Math.PI * 2;
+            bar.castShadow = true;
+            bar.receiveShadow = true;
+
+            // Give the bar a unique name for raycasting and tracking
+            bar.name = 'chocolate'; 
+            
+            scene.add(bar);
+            chocolates.push(bar);
+        }
+
+        class Person {
+            constructor(x, z) {
+                this.group = new THREE.Group();
+                this.height = 1.6;
+                this.speed = 0.05;
+                this.clock = Math.random() * 2 * Math.PI; 
+                const personMaterial = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 12), personMaterial);
+                head.position.y = this.height - 0.25;
+                head.castShadow = true;
+
+                const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1, 16), personMaterial);
+                body.position.y = 0.75;
+                body.castShadow = true;
+
+                this.group.add(head);
+                this.group.add(body);
+                this.group.position.set(x, 0, z);
+
+                scene.add(this.group);
+            }
+
+            update() {
+                this.clock += 0.1;
+                this.group.rotation.y += (Math.random() - 0.5) * 0.1; 
+                const direction = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.group.rotation.y);
+                this.group.position.x += direction.x * this.speed;
+                this.group.position.z += direction.z * this.speed;
+
+                const boundary = 90;
+                this.group.position.x = Math.max(-boundary, Math.min(boundary, this.group.position.x));
+                this.group.position.z = Math.max(-boundary, Math.min(boundary, this.group.position.z));
+                this.group.position.y = Math.sin(this.clock * 2) * 0.1; 
+            }
+        }
+        
+        // =========================================================
+        // GAME LOGIC
+        // =========================================================
+
+        function collectChocolate(bar) {
+            if (bar.parent) {
+                scene.remove(bar);
+                bar.geometry.dispose();
+                bar.material.dispose();
+                
+                // Remove from the tracking array
+                const index = chocolates.indexOf(bar);
+                if (index > -1) {
+                    chocolates.splice(index, 1);
+                }
+                
+                collectedChocolates++;
+                counterElement.textContent = collectedChocolates;
+                
+                if (collectedChocolates === totalChocolates) {
+                    endGame();
+                }
+            }
+        }
+
+        function endGame() {
+            isGameRunning = false;
+            cancelAnimationFrame(animationFrameId);
+            crosshair.style.display = 'none';
+            hud.style.display = 'none';
+            popupContainer.style.display = 'flex';
+            document.exitPointerLock();
+        }
+
+        function setupSceneElements() {
+             // Ground plane (Grass)
+            const groundGeometry = new THREE.PlaneGeometry(200, 200);
+            const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x4C7838 }); 
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true; 
+            scene.add(ground);
+
+            // Create Houses
+            for (let i = 0; i < 8; i++) {
+                const x = Math.random() * 80 - 40;
+                const z = Math.random() * 80 - 40;
+                if (Math.abs(x) > 10 || Math.abs(z) > 10) {
+                    createHouse(x, z);
+                }
+            }
+
+            // Create Chocolates
+            for (let i = 0; i < totalChocolates; i++) {
+                // Place chocolates relatively close to the center for easier finding
+                const x = Math.random() * 40 - 20; 
+                const z = Math.random() * 40 - 20;
+                createChocolateBar(x, z);
+            }
+
+            // Create People
+            for (let i = 0; i < 10; i++) {
+                const x = Math.random() * 80 - 40;
+                const z = Math.random() * 80 - 40;
+                people.push(new Person(x, z));
+            }
+        }
+
+        function initGame() {
+            // Reset state
+            collectedChocolates = 0;
+            counterElement.textContent = 0;
+            
+            // Clear previous scene objects
+            while(scene.children.length > 0){ 
+                scene.remove(scene.children[0]); 
+            }
+            chocolates.length = 0;
+            people.length = 0;
+            
+            // Setup Three.js environment
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            
+            // Setup Lights
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+            const sunLight = new THREE.DirectionalLight(0xffffff, 1.0); 
+            sunLight.position.set(50, 50, 50);
+            sunLight.castShadow = true;
+            const d = 60; 
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            scene.add(sunLight);
+
+            // Populate the scene
+            setupSceneElements();
+
+            // Camera setup
+            camera.position.set(0, 1.6, 5);
+            camera.rotation.set(0, 0, 0);
+
+            // UI changes
+            menuContainer.style.display = 'none';
+            popupContainer.style.display = 'none';
+            crosshair.style.display = 'block';
+            hud.style.display = 'block';
+            instructions.style.display = 'block';
+            
+            // Start the game loop
+            animate();
+            isGameRunning = true;
+        }
+
+        // =========================================================
+        // PLAYER CONTROLS (Adapted to use isGameRunning)
+        // =========================================================
+
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        const speed = 0.3; 
+        let yaw = 0, pitch = 0;
+        const sensitivity = 0.002;
+        let isLocked = false;
+        const playerSize = 0.5;
+
+        document.addEventListener('keydown', (event) => {
+            if (isGameRunning) {
+                switch (event.code) {
+                    case 'KeyW': moveForward = true; break;
+                    case 'KeyS': moveBackward = true; break;
+                    case 'KeyA': moveLeft = true; break;
+                    case 'KeyD': moveRight = true; break;
+                    case 'Space': 
+                        // Raycast to check for chocolate when Space is pressed
+                        raycaster.setFromCamera(centerScreen, camera);
+                        const intersects = raycaster.intersectObjects(chocolates);
+                        if (intersects.length > 0 && intersects[0].distance < 3) {
+                            collectChocolate(intersects[0].object);
+                        }
+                        break;
+                }
+            }
+        });
+
+        document.addEventListener('keyup', (event) => {
+            if (isGameRunning) {
+                switch (event.code) {
+                    case 'KeyW': moveForward = false; break;
+                    case 'KeyS': moveBackward = false; break;
+                    case 'KeyA': moveLeft = false; break;
+                    case 'KeyD': moveRight = false; break;
+                }
+            }
+        });
+
+        document.addEventListener('mousemove', (event) => {
+            if (isLocked) {
+                yaw -= event.movementX * sensitivity;
+                pitch -= event.movementY * sensitivity;
+                pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch));
+                camera.rotation.order = 'YXZ';
+                camera.rotation.set(pitch, yaw, 0);
+            }
+        });
+
+        // Pointer lock handling
+        renderer.domElement.requestPointerLock = renderer.domElement.requestPointerLock || renderer.domElement.mozRequestPointerLock;
+        renderer.domElement.addEventListener('click', () => {
+            if (isGameRunning) {
+                renderer.domElement.requestPointerLock();
+            }
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+            isLocked = document.pointerLockElement === renderer.domElement ||
+                       document.mozPointerLockElement === renderer.domElement;
+            if (isGameRunning) {
+                instructions.style.display = isLocked ? 'none' : 'block';
+                crosshair.style.opacity = isLocked ? '1' : '0.5';
+            }
+        });
+        
+        function checkCollision(newPosition) { return false; } // Simplified
+
+        // =========================================================
+        // MAIN ANIMATION LOOP
+        // =========================================================
+        function animate() {
+            animationFrameId = requestAnimationFrame(animate);
+
+            // Update People
+            people.forEach(person => person.update());
+
+            // Player Movement Logic
+            const moveVector = new THREE.Vector3(0, 0, 0);
+            if (moveForward) {
+                moveVector.z -= speed * Math.cos(yaw);
+                moveVector.x -= speed * Math.sin(yaw);
+            }
+            if (moveBackward) {
+                moveVector.z += speed * Math.cos(yaw);
+                moveVector.x += speed * Math.sin(yaw);
+            }
+            if (moveLeft) {
+                moveVector.x -= speed * Math.cos(yaw - Math.PI / 2);
+                moveVector.z -= speed * Math.sin(yaw - Math.PI / 2);
+            }
+            if (moveRight) {
+                moveVector.x += speed * Math.cos(yaw - Math.PI / 2);
+                moveVector.z += speed * Math.sin(yaw - Math.PI / 2);
+            }
+
+            if (moveVector.length() > speed) {
+                moveVector.normalize().multiplyScalar(speed);
+            }
+
+            const newPosition = camera.position.clone().add(moveVector);
+
+            if (!checkCollision(newPosition)) {
+                camera.position.copy(newPosition);
+            }
+
+            // Raycasting for targeting (Highlighting/Hint)
+            raycaster.setFromCamera(centerScreen, camera);
+            const intersects = raycaster.intersectObjects(chocolates);
+            if (isLocked) {
+                if (intersects.length > 0 && intersects[0].distance < 3) {
+                    crosshair.style.borderColor = '#00FF00'; // Green when targetting
+                    crosshair.style.transform = 'scale(1.2)';
+                } else {
+                    crosshair.style.borderColor = 'white';
+                    crosshair.style.transform = 'scale(1)';
+                }
+            }
+
+
+            renderer.render(scene, camera);
+        }
+
+        // =========================================================
+        // MENU/RESTART LISTENERS
+        // =========================================================
+        playButton.addEventListener('click', () => {
+            if (!isGameRunning) {
+                initGame();
+            }
+        });
+
+        restartButton.addEventListener('click', () => {
+            initGame();
+        });
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            if (isGameRunning) {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        });
+
+    </script>
+</body>
+</html>
